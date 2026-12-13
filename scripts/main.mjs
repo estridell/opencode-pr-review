@@ -300,10 +300,12 @@ export async function main() {
     severityThreshold: inputs.severityThreshold,
     workspace: INSIDE.workspace,
     codeMode: inputs.codeMode,
+    files: changedFiles(sandbox.workspace, [...local.map.keys()]),
   });
 
   let modelText;
   let usage = emptyUsage();
+  let trace = [];
   const startedAt = Date.now();
   // A cancelled job signals this process: stop the sandbox and remove its
   // files before exiting.
@@ -312,7 +314,11 @@ export async function main() {
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
   for (const signal of signals) process.on(signal, cancel);
   try {
-    ({ text: modelText, usage } = await runOpencode({
+    ({
+      text: modelText,
+      usage,
+      trace,
+    } = await runOpencode({
       bin: path.posix.join(INSIDE.opencode, path.relative(cliRoot, bin)),
       wrapper: [
         bwrap,
@@ -339,6 +345,9 @@ export async function main() {
   }
 
   const durationSeconds = Math.round((Date.now() - startedAt) / 1000);
+  console.log("::group::OpenCode steps and tool calls");
+  for (const line of trace) console.log(redact(line));
+  console.log("::endgroup::");
   console.log(formatUsageLine(usage, durationSeconds));
   writeStepSummary(
     renderUsageSummary({ model: inputs.model, usage, durationSeconds }),
@@ -391,6 +400,31 @@ export async function main() {
   });
 
   return finish(result, validation.omitted, usage);
+}
+
+/**
+ * The new contents of the changed files, as the sanitized copy has them, so
+ * the model starts with what it would otherwise read turn by turn.
+ * @param {string} root
+ * @param {string[]} paths
+ * @returns {Array<{path: string, text: string}>}
+ */
+export function changedFiles(root, paths) {
+  const files = [];
+  let budget = 200_000;
+  for (const relative of paths.toSorted()) {
+    let text;
+    try {
+      text = fs.readFileSync(path.join(root, relative), "utf8");
+    } catch {
+      continue;
+    }
+    if (text.length > 60_000 || text.length > budget || text.includes("\0"))
+      continue;
+    budget -= text.length;
+    files.push({ path: relative, text });
+  }
+  return files;
 }
 
 /**

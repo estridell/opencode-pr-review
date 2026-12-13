@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { redact } from "./redact.mjs";
-import { parseUsage } from "./usage.mjs";
+import { formatTrace, parseUsage } from "./usage.mjs";
 
 export class OpenCodeError extends Error {}
 
@@ -87,7 +87,7 @@ export function buildChildEnv(options) {
  *   timeoutSeconds: number,
  *   signal?: AbortSignal,
  * }} options
- * @returns {Promise<{text: string, usage: import("./usage.mjs").Usage}>}
+ * @returns {Promise<{text: string, usage: import("./usage.mjs").Usage, trace: string[]}>}
  */
 export function runOpencode(options) {
   const env = buildChildEnv(options);
@@ -185,6 +185,7 @@ export function runOpencode(options) {
         finish(resolve, {
           text: parseOpencodeEvents(stdout),
           usage: parseUsage(stdout),
+          trace: formatTrace(stdout),
         });
       } catch (error) {
         finish(reject, error);

@@ -141,3 +141,36 @@ export function renderUsageSummary(options) {
     "",
   ].join("\n");
 }
+
+/**
+ * One line per step and tool call, with seconds since the first event, so a
+ * slow review shows where its time went.
+ * @param {string} stdout
+ * @returns {string[]}
+ */
+export function formatTrace(stdout) {
+  const lines = [];
+  let start;
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    let event;
+    try {
+      event = JSON.parse(rawLine);
+    } catch {
+      continue;
+    }
+    if (typeof event?.timestamp !== "number") continue;
+    start ??= event.timestamp;
+    const at = `+${Math.round((event.timestamp - start) / 1000)}s`;
+    if (event.type === "step_finish") {
+      const reasoning = count(event.part?.tokens?.reasoning);
+      lines.push(`${at} step done, ${reasoning} reasoning tokens`);
+    } else if (event.type === "tool_use") {
+      const input = JSON.stringify(event.part?.state?.input ?? {});
+      const status = event.part?.state?.status === "error" ? " (error)" : "";
+      lines.push(
+        `${at} ${event.part?.tool}${status} ${input.replace(/\s+/g, " ").slice(0, 160)}`,
+      );
+    }
+  }
+  return lines;
+}

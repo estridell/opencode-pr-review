@@ -36,6 +36,7 @@ export function capDiffLines(diff, lineLimit = 2000) {
  *   nonce?: string,
  *   workspace?: string,
  *   codeMode?: boolean,
+ *   files?: Array<{path: string, text: string}>,
  * }} options
  * @returns {string}
  */
@@ -43,12 +44,23 @@ export function buildPrompt(options) {
   const nonce = options.nonce ?? randomBytes(12).toString("hex");
   const body = capText(options.pr.body ?? "", 8000);
   const diff = capDiffLines(options.diff);
+  const files = (options.files ?? [])
+    .map(
+      (file) =>
+        `File ${file.path} (new contents, line-numbered):\n${capDiffLines(
+          file.text,
+        )
+          .split("\n")
+          .map((line, index) => `${index + 1}: ${line}`)
+          .join("\n")}`,
+    )
+    .join("\n\n");
   const tools = options.codeMode
     ? "Use the execute tool: one program can read many files and run `rg` searches through `tools.shell` at once, so batch your checks into few programs."
     : "Read files with read, find files with glob, and search contents with grep. Make independent calls together in one turn instead of one per turn.";
   const workspace = options.workspace
     ? `
-The repository at the PR head is at ${options.workspace}, which is also the working directory. ${tools} Some sensitive files are left out. You cannot edit files. Web search and fetch are available for checking an API or a library's documented behaviour; use them only when the repository cannot answer.
+The repository at the PR head is at ${options.workspace}, which is also the working directory. ${tools} Some sensitive files are left out. You cannot edit files.${files ? " The new contents of most changed files follow the diff; do not read those again." : ""} Web search and fetch exist only for an external library's documented behaviour; never use them for this repository.
 
 Check everything the patch touches, then stop:
 1. List what the diff changes: each changed function, type, constant, config entry, test, and model, and what the patch makes the code do differently.
@@ -83,7 +95,7 @@ ${body}
 
 Diff (lines beginning with + are added lines; the hunk header gives the new-file line numbers):
 ${diff}
-</untrusted-${nonce}>
+${files ? `\n${files}\n` : ""}</untrusted-${nonce}>
 
 Custom review instructions from the repository owner:
 ${options.customPrompt || "No extra instructions."}
