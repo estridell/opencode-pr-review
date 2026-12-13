@@ -91,7 +91,9 @@ runs:
           echo "opencode-version must be an exact X.Y.Z version" >&2
           exit 1
         fi
-        npm install --global --prefix "$RUNNER_TEMP/opencode-cli" "@opencode/cli@$OPENCODE_VERSION"
+        # npm 12 skips install scripts unless allowed, and the CLI needs its postinstall.
+        npm install --global --prefix "$RUNNER_TEMP/opencode-cli" \
+          --allow-scripts=@opencode/cli "@opencode/cli@$OPENCODE_VERSION"
         actual="$("$RUNNER_TEMP/opencode-cli/bin/opencode" --version)"
         case "$actual" in
           *"v${OPENCODE_VERSION}"*) ;;

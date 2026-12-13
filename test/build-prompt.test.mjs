@@ -26,6 +26,25 @@ describe("buildPrompt", () => {
     assert.match(prompt, /Severity threshold: high/);
     assert.match(prompt, /"findings"/);
     assert.doesNotMatch(prompt, /"summary"/);
+    assert.doesNotMatch(prompt, /repository at the PR head/);
+  });
+
+  test("points the agent at the sandboxed checkout", () => {
+    const prompt = buildPrompt({
+      baseSha: "b",
+      headSha: "a",
+      pr: { number: 1, title: "t", body: "" },
+      diff: "+x",
+      customPrompt: "",
+      maxFindings: 20,
+      severityThreshold: "medium",
+      nonce: "n",
+      workspace: "/tmp/sandbox/workspace",
+    });
+    assert.match(
+      prompt,
+      /repository at the PR head is at \/tmp\/sandbox\/workspace\./,
+    );
   });
 
   test("caps PR body and long diff lines", () => {

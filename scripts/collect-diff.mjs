@@ -225,7 +225,7 @@ export async function collectDiff(options) {
     "-c",
     "diff.noprefix=false",
     "diff",
-    "--unified=0",
+    "--unified=3",
     "--no-color",
     "--no-ext-diff",
     "--no-textconv",

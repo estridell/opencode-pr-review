@@ -249,6 +249,7 @@ export async function main() {
     customPrompt = defaultPrompt();
   }
 
+  const sandbox = createSandbox({ workspace, model: inputs.model });
   const prompt = buildPrompt({
     baseSha,
     headSha,
@@ -257,9 +258,9 @@ export async function main() {
     customPrompt,
     maxFindings: inputs.maxFindings,
     severityThreshold: inputs.severityThreshold,
+    workspace: sandbox.workspace,
   });
 
-  const sandbox = createSandbox({ workspace, model: inputs.model });
   let modelText;
   let usage = emptyUsage();
   const startedAt = Date.now();
