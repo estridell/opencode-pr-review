@@ -201,4 +201,51 @@ export class GitHubClient {
     );
     return data;
   }
+
+  /**
+   * @param {string} query
+   * @param {Record<string, unknown>} variables
+   */
+  async graphql(query, variables) {
+    const { data } = await this.request(
+      this.apiUrl.endsWith("/api/v3") ? "/../graphql" : "/graphql",
+      {
+        method: "POST",
+        body: JSON.stringify({ query, variables }),
+        headers: { "Content-Type": "application/json" },
+      },
+    );
+    if (Array.isArray(data?.errors) && data.errors.length > 0) {
+      throw new GitHubError(0, "GraphQL request failed", data.errors);
+    }
+    return data?.data;
+  }
+
+  /**
+   * @param {string} sha
+   * @param {string} context
+   * @returns {Promise<any | undefined>}
+   */
+  async getStatus(sha, context) {
+    const { data } = await this.request(
+      `/repos/${this.repository}/commits/${sha}/status?per_page=100`,
+    );
+    return data?.statuses?.find((status) => status.context === context);
+  }
+
+  /**
+   * @param {string} sha
+   * @param {{state: string, context: string, description: string, target_url?: string}} status
+   */
+  async setStatus(sha, status) {
+    const { data } = await this.request(
+      `/repos/${this.repository}/statuses/${sha}`,
+      {
+        method: "POST",
+        body: JSON.stringify(status),
+        headers: { "Content-Type": "application/json" },
+      },
+    );
+    return data;
+  }
 }

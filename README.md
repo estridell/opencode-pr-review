@@ -11,10 +11,18 @@ label, or assign.
 ## What it does
 
 - Checks out the PR head and collects the diff against the base.
-- Runs a read-only OpenCode review agent in a sanitized copy of the repository.
+- Runs a read-only OpenCode review agent in a bubblewrap sandbox that sees only
+  a sanitized copy of the repository.
 - Validates each finding against the local diff and GitHub's PR patch.
 - Posts one GitHub review with a short summary and up to 20 inline comments.
-- Skips fork PRs, drafts, bot PRs, and duplicate runs at the same head.
+- Skips fork PRs, drafts, bot PRs, duplicate runs at the same head, and pushes
+  that only rebase an already reviewed patch.
+- With the `gate` action, keeps a red `OpenCode findings` status on the PR while
+  any of its review threads is unresolved.
+
+The runner needs [bubblewrap](https://github.com/containers/bubblewrap)
+(`bwrap`) and unprivileged user namespaces. The action refuses to run without
+them.
 
 Each inline comment has a severity, a short title, the concrete problem, and a
 short fix. The action does not post a walkthrough, file table, poem, or long
@@ -107,6 +115,7 @@ with a small environment allowlist and disables project config and plugins.
 | `timeout-seconds`    | `1500`                            | OpenCode child timeout                             |
 | `dry-run`            | `false`                           | Print the payload and do not post                  |
 | `force`              | `false`                           | Post even when a review marker exists at this head |
+| `code-mode`          | `false`                           | Experimental: OpenCode Code Mode                   |
 | `opencode-version`   | `2.3.2`                           | Exact OpenCode CLI version                         |
 
 ## Outputs
@@ -146,10 +155,16 @@ workflow.
 - The action code is pinned by tag or SHA. A PR cannot change it.
 - `prompt-file` is read from the base commit. A PR cannot rewrite its own review
   instructions.
-- The model runs in a sandbox with no shell, edit, or network tools. It can read
-  only tracked files that are not secrets. Text in a diff cannot make it run
+- OpenCode runs under bubblewrap. Its filesystem holds system directories, the
+  OpenCode install, the sanitized checkout (read-only), and its own home. The
+  runner's home, work tree, other runners, and credentials are not there.
+- The model can read, glob, and grep the checkout, search the web, and fetch
+  https URLs. It has no shell or edit tools. Text in a diff cannot make it run
   commands.
 - The API key is passed only to the OpenCode process. The model cannot read it.
+- Residual risk: web access means a prompt injection in a fetched page or in the
+  diff could make the model fetch a URL that carries checkout content out, and
+  the sandbox shares the runner's network, so it can reach hosts the runner can.
 
 **What you should do.**
 
@@ -202,12 +217,24 @@ action.
 The review body ends with a hidden marker:
 
 ```html
-<!-- opencode-pr-review:v2 head=<head-sha> base=<base-sha> -->
+<!-- opencode-pr-review:v2 head=<head-sha> base=<base-sha> patch=<patch-id> -->
 ```
 
-A re-run at the same head is skipped unless `force: true`. The action paginates
+A re-run at the same head is skipped unless `force: true`. So is a new head
+whose diff has the same `git patch-id` as the last reviewed one, such as a
+rebase: the earlier review and its threads still stand. The action paginates
 the review list and only trusts the latest review from the bot. A stale or
 spoofed marker does not count.
+
+## Findings gate
+
+`estridell/opencode-pr-review/gate` sets the `OpenCode findings` commit status
+on the PR head: `failure` while any review thread the action opened is
+unresolved, `success` when none are. Run it before the review with
+`review-outcome: pending`, after it with `review-outcome: ${{ steps.review.outcome }}`,
+and on `pull_request_review_comment` with no outcome. GitHub has no event for a
+resolved thread, so a reply in a finding's thread waits up to a minute for that
+thread to be resolved. Resolving without replying shows on the next event.
 
 ## Security
 
@@ -215,8 +242,10 @@ spoofed marker does not count.
   plugins, `AGENTS.md`, `CLAUDE.md`, MCP, skills, and secret files removed.
 - Disables project config and Claude compatibility.
 - Uses a child environment allowlist; no GitHub token, no action runtime token.
-- Denies grep, shell, edit, webfetch, websearch, subagent, and `execute`.
-  `grep` cannot be path-scoped, so the action removes it.
+- Runs OpenCode under bubblewrap with `--unshare-all --share-net
+--die-with-parent`, so a cancelled or killed job takes the whole process
+  tree with it. The sandbox's files live in `RUNNER_TEMP`.
+- Denies shell, edit, subagent, and `execute`.
 - Validates findings against GitHub's own PR patch before posting.
 - Redacts secrets and refuses to post a rendered field that contains the key or
   token.
@@ -234,8 +263,8 @@ npm run lint
 npm run format:check
 ```
 
-The test suite uses Node's built-in runner. It includes a fake OpenCode binary
-and a fake GitHub API for the action smoke test.
+The test suite uses Node's built-in runner. It includes a fake OpenCode binary,
+a fake `bwrap`, and a fake GitHub API for the action smoke test.
 
 ## License
 

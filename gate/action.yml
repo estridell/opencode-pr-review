@@ -1,0 +1,20 @@
+name: OpenCode PR review gate
+description: >
+  Set the OpenCode findings commit status on the PR head: red while any review
+  thread posted by the review action is unresolved, green when none are.
+author: tardigrde
+
+inputs:
+  github-token:
+    description: Token with statuses write and pull-requests read
+    required: true
+  review-outcome:
+    description: >
+      The review step's outcome (pending before it starts, then success,
+      failure, or skipped). Leave empty to re-evaluate after a review comment.
+    required: false
+    default: ""
+
+runs:
+  using: node24
+  main: index.mjs

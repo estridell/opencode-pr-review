@@ -88,10 +88,29 @@ export function formatOmitted(omitted) {
 /**
  * @param {string} headSha
  * @param {string} baseSha
+ * @param {string} [patchId] the `git patch-id` of the reviewed diff
  * @returns {string}
  */
-export function marker(headSha, baseSha) {
-  return `<!-- opencode-pr-review:v2 head=${headSha} base=${baseSha} -->`;
+export function marker(headSha, baseSha, patchId) {
+  const patch = patchId ? ` patch=${patchId}` : "";
+  return `<!-- opencode-pr-review:v2 head=${headSha} base=${baseSha}${patch} -->`;
+}
+
+/**
+ * @param {string} line
+ * @returns {{head: string, base: string, patch?: string} | undefined}
+ */
+export function parseMarker(line) {
+  const match =
+    /^<!-- opencode-pr-review:v2 head=([0-9a-f]+) base=([0-9a-f]+)(?: patch=([0-9a-f]+))? -->$/.exec(
+      line.trim(),
+    );
+  if (!match) return undefined;
+  return {
+    head: match[1],
+    base: match[2],
+    ...(match[3] ? { patch: match[3] } : {}),
+  };
 }
 
 /**
@@ -101,6 +120,8 @@ export function marker(headSha, baseSha) {
  *   truncated: number,
  *   headSha: string,
  *   baseSha: string,
+ *   patchId?: string,
+ *   model?: string,
  *   noAddedLines?: boolean,
  * }} options
  * @returns {string}
@@ -112,7 +133,11 @@ export function renderSummary(options) {
     .filter((severity) => counts[severity] > 0)
     .map((severity) => `${counts[severity]} ${severity}`);
 
-  const lines = ["## OpenCode review"];
+  const lines = [
+    options.model
+      ? `## OpenCode review: \`${options.model}\``
+      : "## OpenCode review",
+  ];
   if (parts.length > 0) {
     lines.push(`${parts.join(", ")}. See inline comments.`);
   } else {
@@ -127,6 +152,6 @@ export function renderSummary(options) {
       `${options.truncated} finding${options.truncated === 1 ? "" : "s"} truncated.`,
     );
   }
-  lines.push(marker(options.headSha, options.baseSha));
+  lines.push(marker(options.headSha, options.baseSha, options.patchId));
   return lines.join("\n\n");
 }

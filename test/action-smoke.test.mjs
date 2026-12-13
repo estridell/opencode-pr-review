@@ -34,7 +34,7 @@ function fakeOpencode() {
   const file = path.join(dir, "opencode");
   fs.writeFileSync(
     file,
-    `#!/usr/bin/env node
+    `#!${process.execPath}
 process.stdin.resume();
 process.stdin.on("end", () => {
   const finding = {path:"f.js",line:2,severity:"high",title:"Bug",problem:"It fails.",fix:"Fix it."};
@@ -46,6 +46,30 @@ process.stdin.on("end", () => {
   );
   fs.chmodSync(file, 0o755);
   return file;
+}
+
+// Runs the command after "--" on the host, mapping it back through the binds.
+function fakeBwrap() {
+  const dir = tempDir("opencode-pr-review-bwrap-");
+  fs.writeFileSync(
+    path.join(dir, "bwrap"),
+    `#!${process.execPath}
+const args = process.argv.slice(2);
+const split = args.indexOf("--");
+const binds = [];
+for (let i = 0; i < split; i += 1) {
+  if (["--bind", "--ro-bind"].includes(args[i])) binds.push([args[i + 1], args[i + 2]]);
+}
+let [command, ...rest] = args.slice(split + 1);
+for (const [from, to] of binds) {
+  if (command.startsWith(to + "/")) command = from + command.slice(to.length);
+}
+const child = require("node:child_process").spawnSync(command, rest, { stdio: "inherit" });
+process.exit(child.status ?? 1);
+`,
+  );
+  fs.chmodSync(path.join(dir, "bwrap"), 0o755);
+  return dir;
 }
 
 function makeRepo() {
@@ -180,6 +204,7 @@ test("action smoke test posts one inline finding", async () => {
     INPUT_OPENCODE_VERSION: "2.3.2",
     INPUT_DRY_RUN: "false",
     OPENCODE_BIN: fakeOpencode(),
+    PATH: `${fakeBwrap()}${path.delimiter}${process.env.PATH}`,
   });
 
   try {

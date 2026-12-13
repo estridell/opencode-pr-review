@@ -39,6 +39,7 @@ describe("parseUsage", () => {
       cacheRead: 14,
       cacheWrite: 1,
       cost: 0.5,
+      tools: {},
     });
   });
 
@@ -63,7 +64,7 @@ describe("usage text", () => {
   test("formats one log line", () => {
     assert.equal(
       formatUsageLine(usage, 41),
-      "opencode-pr-review: usage: 10328 input tokens, 3 output tokens, 0 reasoning tokens, 0 cache read, 0 cache write, 41s",
+      "opencode-pr-review: usage: 10328 input tokens, 3 output tokens, 0 reasoning tokens, 0 cache read, 0 cache write, 1 steps, tools none, 41s",
     );
   });
 

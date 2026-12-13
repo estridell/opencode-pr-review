@@ -43,7 +43,7 @@ describe("buildPrompt", () => {
     });
     assert.match(
       prompt,
-      /repository at the PR head is at \/tmp\/sandbox\/workspace\./,
+      /repository at the PR head is at \/tmp\/sandbox\/workspace,/,
     );
   });
 

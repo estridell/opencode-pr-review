@@ -52,47 +52,40 @@ export function parseOpencodeEvents(stdout) {
 }
 
 /**
- * @param {{
- *   apiKey: string,
- *   configContent: string,
- *   home: string,
- *   config: string,
- *   data: string,
- *   cache: string,
- *   configDir: string,
- * }} options
+ * @param {{apiKey: string, configContent: string, home: string, codeMode?: boolean}} options
  * @returns {Record<string, string>}
  */
 export function buildChildEnv(options) {
   return {
-    PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    PATH: "/usr/local/bin:/usr/bin:/bin",
     HOME: options.home,
+    TMPDIR: "/tmp",
     LANG: process.env.LANG ?? "C.UTF-8",
-    XDG_CONFIG_HOME: options.config,
-    XDG_DATA_HOME: options.data,
-    XDG_CACHE_HOME: options.cache,
+    XDG_CONFIG_HOME: `${options.home}/.config`,
+    XDG_DATA_HOME: `${options.home}/.local/share`,
+    XDG_CACHE_HOME: `${options.home}/.cache`,
     OPENCODE_API_KEY: options.apiKey,
     OPENCODE_CONFIG_CONTENT: options.configContent,
-    OPENCODE_CONFIG_DIR: options.configDir,
+    OPENCODE_CONFIG_DIR: `${options.home}/.opencode`,
     OPENCODE_DISABLE_PROJECT_CONFIG: "1",
     OPENCODE_DISABLE_CLAUDE_CODE: "1",
+    ...(options.codeMode ? { OPENCODE_FLAGS: "full_codemode" } : {}),
   };
 }
 
 /**
  * @param {{
  *   bin: string,
+ *   wrapper?: string[],
  *   model: string,
  *   prompt: string,
  *   configContent: string,
  *   apiKey: string,
  *   runDir: string,
  *   home: string,
- *   config: string,
- *   data: string,
- *   cache: string,
- *   configDir: string,
+ *   codeMode?: boolean,
  *   timeoutSeconds: number,
+ *   signal?: AbortSignal,
  * }} options
  * @returns {Promise<{text: string, usage: import("./usage.mjs").Usage}>}
  */
@@ -100,9 +93,11 @@ export function runOpencode(options) {
   const env = buildChildEnv(options);
 
   return new Promise((resolve, reject) => {
+    const [command, ...prefix] = [...(options.wrapper ?? []), options.bin];
     const child = spawn(
-      options.bin,
+      command,
       [
+        ...prefix,
         "run",
         "--standalone",
         "--archived",
@@ -130,6 +125,7 @@ export function runOpencode(options) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      options.signal?.removeEventListener("abort", abort);
       callback(value);
     };
 
@@ -149,6 +145,13 @@ export function runOpencode(options) {
       timedOut = true;
       kill();
     }, options.timeoutSeconds * 1000);
+
+    const abort = () => {
+      kill();
+      finish(reject, new OpenCodeError("OpenCode was cancelled"));
+    };
+    if (options.signal?.aborted) abort();
+    options.signal?.addEventListener("abort", abort, { once: true });
 
     child.stdout.on("data", (chunk) => {
       if (stdout.length < 20 * 1024 * 1024) stdout += chunk.toString();

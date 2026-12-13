@@ -132,7 +132,7 @@ describe("sandbox", () => {
         (rule) =>
           rule.action === "grep" &&
           rule.resource === "*" &&
-          rule.effect === "deny",
+          rule.effect === "allow",
       ),
     );
   });

@@ -106,9 +106,16 @@ export function sanitizeWorkspace(options) {
   return { copied, skipped };
 }
 
+/** Where the reviewer sees its files, inside the bubblewrap sandbox. */
+export const INSIDE = {
+  workspace: "/workspace",
+  home: "/home/reviewer",
+  opencode: "/opt/opencode",
+};
+
 /**
  * Build the inline OpenCode config. Project config is disabled separately.
- * @param {{workspace: string, model: string}} options
+ * @param {{workspace: string, model: string, codeMode?: boolean}} options
  * @returns {string}
  */
 export function buildOpenCodeConfig(options) {
@@ -127,7 +134,19 @@ export function buildOpenCodeConfig(options) {
   for (const resource of workspaceEntries) {
     permissions.push({ action: "read", resource, effect: "allow" });
   }
-  permissions.push({ action: "glob", resource: "*", effect: "allow" });
+  // Only the sanitized copy is mounted, so search cannot reach the runner.
+  for (const action of ["glob", "grep", "websearch"]) {
+    permissions.push({ action, resource: "*", effect: "allow" });
+  }
+  permissions.push({
+    action: "webfetch",
+    resource: "https://*",
+    effect: "allow",
+  });
+  if (options.codeMode) {
+    permissions.push({ action: "execute", resource: "*", effect: "allow" });
+    permissions.push({ action: "shell", resource: "rg *", effect: "allow" });
+  }
   for (const pattern of SECRET_READ_PATTERNS) {
     permissions.push({ action: "read", resource: pattern, effect: "deny" });
   }
@@ -137,14 +156,10 @@ export function buildOpenCodeConfig(options) {
     effect: "allow",
   });
   for (const action of [
-    "grep",
-    "shell",
+    ...(options.codeMode ? [] : ["shell", "execute"]),
     "edit",
-    "webfetch",
-    "websearch",
     "subagent",
     "question",
-    "execute",
     "skill",
     "browser",
   ]) {
@@ -159,65 +174,136 @@ export function buildOpenCodeConfig(options) {
     instructions: [],
     plugins: [],
     permissions,
+    // Exa's hosted search needs no key. The OpenCode Console provider needs a
+    // Console login, which a Go API key is not.
+    websearch: { provider: "exa" },
+    ...(options.codeMode ? { experimental: { full_codemode: true } } : {}),
     agents: {
       "pr-reviewer": {
         description: "Read-only pull request reviewer",
         mode: "primary",
         prompt:
-          "You are a code review agent. Follow the user message. Return only the requested JSON. Never edit files or run commands.",
+          "You are a code review agent. Follow the user message. Return only the requested JSON.",
       },
     },
   });
 }
 
 /**
- * Create an isolated working tree and config for one review.
- * @param {{workspace: string, model: string}} options
+ * Create an isolated working tree and config for one review. The root sits in
+ * RUNNER_TEMP, which the runner empties before every job, so even a review
+ * killed outright leaves nothing behind for long.
+ * @param {{workspace: string, model: string, codeMode?: boolean}} options
  */
 export function createSandbox(options) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-pr-review-"));
+  const root = fs.mkdtempSync(
+    path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), "opencode-pr-review-"),
+  );
   const workspace = path.join(root, "workspace");
-  const run = path.join(root, "run");
   const home = path.join(root, "home");
-  const config = path.join(root, "config");
-  const data = path.join(root, "data");
-  const cache = path.join(root, "cache");
-  const configDir = path.join(root, "config-dir");
-
-  for (const directory of [
-    workspace,
-    run,
-    home,
-    config,
-    data,
-    cache,
-    configDir,
-  ]) {
-    fs.mkdirSync(directory, { recursive: true });
-  }
+  fs.mkdirSync(workspace, { recursive: true });
+  fs.mkdirSync(home, { recursive: true });
 
   const copy = sanitizeWorkspace({
     source: options.workspace,
     destination: workspace,
   });
   const configContent = buildOpenCodeConfig({
-    workspace,
+    workspace: INSIDE.workspace,
     model: options.model,
+    codeMode: options.codeMode,
   });
 
   return {
     root,
     workspace,
-    run,
     home,
-    config,
-    data,
-    cache,
-    configDir,
     configContent,
     copied: copy.copied,
     skipped: copy.skipped,
   };
+}
+
+/**
+ * Find an executable on PATH.
+ * @param {string} name
+ * @param {string} [searchPath]
+ * @returns {string | undefined}
+ */
+export function findExecutable(name, searchPath = process.env.PATH ?? "") {
+  for (const directory of searchPath.split(path.delimiter)) {
+    if (!directory) continue;
+    const candidate = path.join(directory, name);
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch {
+      // Not here.
+    }
+  }
+  return undefined;
+}
+
+const SYSTEM_DIRS = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64"];
+const SYSTEM_FILES = [
+  "/etc/resolv.conf",
+  "/etc/hosts",
+  "/etc/nsswitch.conf",
+  "/etc/ssl",
+  "/etc/ca-certificates",
+  "/etc/pki",
+  "/etc/ld.so.cache",
+  "/etc/ld.so.conf",
+  "/etc/ld.so.conf.d",
+  "/etc/localtime",
+];
+
+/**
+ * Arguments for bubblewrap: a fresh root with read-only system dirs, the
+ * OpenCode install, and the sanitized workspace, plus one writable home. The
+ * runner's home, its work tree, other runners, and credentials are absent.
+ * @param {{workspace: string, home: string, opencode: string}} host
+ * @returns {string[]}
+ */
+export function bwrapArgs(host) {
+  const args = [
+    "--unshare-all",
+    "--share-net",
+    "--die-with-parent",
+    "--new-session",
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+  ];
+  for (const dir of SYSTEM_DIRS) {
+    let stat;
+    try {
+      stat = fs.lstatSync(dir);
+    } catch {
+      continue;
+    }
+    if (stat.isSymbolicLink())
+      args.push("--symlink", fs.readlinkSync(dir), dir);
+    else args.push("--ro-bind", dir, dir);
+  }
+  for (const file of SYSTEM_FILES) args.push("--ro-bind-try", file, file);
+  args.push(
+    "--ro-bind",
+    host.opencode,
+    INSIDE.opencode,
+    "--ro-bind",
+    host.workspace,
+    INSIDE.workspace,
+    "--bind",
+    host.home,
+    INSIDE.home,
+    "--chdir",
+    INSIDE.workspace,
+  );
+  return args;
 }
 
 /**

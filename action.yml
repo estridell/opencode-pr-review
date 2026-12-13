@@ -49,6 +49,10 @@ inputs:
     description: Post even when a review marker exists at this head
     required: false
     default: "false"
+  code-mode:
+    description: Experimental. Let the model script its tool calls with OpenCode Code Mode
+    required: false
+    default: "false"
   opencode-version:
     description: Exact OpenCode CLI version
     required: false
@@ -119,5 +123,7 @@ runs:
         INPUT_TIMEOUT_SECONDS: ${{ inputs.timeout-seconds }}
         INPUT_DRY_RUN: ${{ inputs.dry-run }}
         INPUT_FORCE: ${{ inputs.force }}
+        INPUT_CODE_MODE: ${{ inputs.code-mode }}
         INPUT_OPENCODE_VERSION: ${{ inputs.opencode-version }}
-      run: node "$GITHUB_ACTION_PATH/scripts/main.mjs"
+      # exec, so a cancelled job signals node, which stops the sandbox.
+      run: exec node "$GITHUB_ACTION_PATH/scripts/main.mjs"

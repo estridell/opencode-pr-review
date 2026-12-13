@@ -7,6 +7,7 @@
  *   cacheRead: number,
  *   cacheWrite: number,
  *   cost: number,
+ *   tools: Record<string, number>,
  * }} Usage
  */
 
@@ -22,6 +23,7 @@ export function emptyUsage() {
     cacheRead: 0,
     cacheWrite: 0,
     cost: 0,
+    tools: {},
   };
 }
 
@@ -36,7 +38,17 @@ function count(value) {
 }
 
 /**
- * Sum token and cost fields from every step_finish event.
+ * @param {Record<string, number>} tools
+ * @param {unknown} name
+ */
+function countTool(tools, name) {
+  if (typeof name !== "string" || !name) return;
+  tools[name] = (tools[name] ?? 0) + 1;
+}
+
+/**
+ * Sum token and cost fields from every step_finish event, and count tool
+ * calls, including the ones a Code Mode program makes.
  * @param {string} stdout
  * @returns {Usage}
  */
@@ -49,6 +61,13 @@ export function parseUsage(stdout) {
     try {
       event = JSON.parse(line);
     } catch {
+      continue;
+    }
+    if (event?.type === "tool_use" && typeof event.part === "object") {
+      countTool(usage.tools, event.part?.tool);
+      const nested = event.part?.state?.metadata?.toolCalls;
+      if (Array.isArray(nested))
+        for (const call of nested) countTool(usage.tools, call?.tool);
       continue;
     }
     if (event?.type !== "step_finish" || typeof event.part !== "object")
@@ -80,8 +99,19 @@ export function formatUsageLine(usage, durationSeconds) {
     `${usage.cacheWrite} cache write`,
   ];
   if (usage.cost > 0) parts.push(`cost ${usage.cost}`);
+  parts.push(`${usage.steps} steps`, `tools ${formatTools(usage.tools)}`);
   if (durationSeconds !== undefined) parts.push(`${durationSeconds}s`);
   return `opencode-pr-review: usage: ${parts.join(", ")}`;
+}
+
+/**
+ * @param {Record<string, number>} tools
+ * @returns {string}
+ */
+export function formatTools(tools) {
+  const entries = Object.entries(tools).sort(([a], [b]) => a.localeCompare(b));
+  if (entries.length === 0) return "none";
+  return entries.map(([name, calls]) => `${name}×${calls}`).join(" ");
 }
 
 /**
@@ -93,6 +123,7 @@ export function renderUsageSummary(options) {
   const rows = [
     ["Model", options.model],
     ["Steps", usage.steps],
+    ["Tool calls", formatTools(usage.tools)],
     ["Input tokens", usage.input],
     ["Output tokens", usage.output],
     ["Reasoning tokens", usage.reasoning],

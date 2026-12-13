@@ -104,6 +104,11 @@ export function readInputs(env = process.env) {
 
   const dryRun = parseBoolean("dry-run", optional(env, "INPUT_DRY_RUN"), false);
   const force = parseBoolean("force", optional(env, "INPUT_FORCE"), false);
+  const codeMode = parseBoolean(
+    "code-mode",
+    optional(env, "INPUT_CODE_MODE"),
+    false,
+  );
   const githubToken = optional(env, "INPUT_GITHUB_TOKEN") ?? "";
   if (!dryRun && !githubToken)
     throw new InputError("github-token is required unless dry-run is true");
@@ -138,6 +143,7 @@ export function readInputs(env = process.env) {
     ),
     dryRun,
     force,
+    codeMode,
     opencodeVersion,
   };
 }

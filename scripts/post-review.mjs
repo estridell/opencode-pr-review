@@ -1,14 +1,12 @@
-import { marker } from "./render.mjs";
+import { parseMarker } from "./render.mjs";
 
 /**
+ * The bot's latest review, with the marker on its last line.
  * @param {Array<any>} reviews
  * @param {string} botLogin
- * @param {string} headSha
- * @param {string} baseSha
- * @returns {any | undefined}
+ * @returns {{review: any, marker: {head: string, base: string, patch?: string}} | undefined}
  */
-export function findExistingReview(reviews, botLogin, headSha, baseSha) {
-  const expected = marker(headSha, baseSha);
+export function latestReview(reviews, botLogin) {
   const candidates = reviews
     .filter(
       (review) =>
@@ -34,7 +32,22 @@ export function findExistingReview(reviews, botLogin, headSha, baseSha) {
     .map((line) => line.trim())
     .filter(Boolean)
     .at(-1);
-  return lastLine === expected ? latest : undefined;
+  const parsed = parseMarker(lastLine ?? "");
+  return parsed ? { review: latest, marker: parsed } : undefined;
+}
+
+/**
+ * @param {Array<any>} reviews
+ * @param {string} botLogin
+ * @param {string} headSha
+ * @param {string} baseSha
+ * @returns {any | undefined}
+ */
+export function findExistingReview(reviews, botLogin, headSha, baseSha) {
+  const latest = latestReview(reviews, botLogin);
+  if (latest?.marker.head !== headSha || latest.marker.base !== baseSha)
+    return undefined;
+  return latest.review;
 }
 
 /**
@@ -111,8 +124,10 @@ export async function postReview(options) {
   } catch (error) {
     if (error?.status !== 422) throw error;
     const note = `${comments.length} inline comments omitted by GitHub validation.`;
-    const markerLine = marker(options.headSha, options.baseSha);
-    const fallbackBody = options.body.includes(markerLine)
+    const markerLine = options.body
+      .split("\n")
+      .find((line) => parseMarker(line));
+    const fallbackBody = markerLine
       ? options.body.replace(markerLine, `${note}\n\n${markerLine}`)
       : `${options.body}\n\n${note}`;
     review = await options.client.createReview(options.pullNumber, {

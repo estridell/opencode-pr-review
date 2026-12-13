@@ -10,15 +10,26 @@ import {
   collectDiff,
   DiffTooLargeError,
   parseGitHubFiles,
+  patchId,
   readBaseFile,
   validateRepo,
 } from "./collect-diff.mjs";
-import { createSandbox, cleanupSandbox } from "./sandbox.mjs";
+import {
+  bwrapArgs,
+  cleanupSandbox,
+  createSandbox,
+  findExecutable,
+  INSIDE,
+} from "./sandbox.mjs";
 import { buildPrompt } from "./build-prompt.mjs";
 import { runOpencode } from "./run-opencode.mjs";
 import { extractJson, validateFindings } from "./parse-findings.mjs";
 import { renderComment, renderSummary } from "./render.mjs";
-import { findExistingReview, postReview } from "./post-review.mjs";
+import {
+  findExistingReview,
+  latestReview,
+  postReview,
+} from "./post-review.mjs";
 import { emptyUsage, formatUsageLine, renderUsageSummary } from "./usage.mjs";
 
 const ZERO_OMITTED = {
@@ -156,6 +167,7 @@ export async function main() {
     if (error instanceof DiffTooLargeError) return skip(error.message);
     throw error;
   }
+  const patch = patchId(workspace, local.text);
 
   const client = new GitHubClient({
     token: inputs.githubToken,
@@ -180,6 +192,12 @@ export async function main() {
     findExistingReview(reviews, botLogin, headSha, baseSha)
   ) {
     return skip("review marker already exists at this head");
+  }
+  const previous = latestReview(reviews, botLogin);
+  if (!inputs.force && patch && previous?.marker.patch === patch) {
+    return skip(
+      `patch unchanged since the review of ${previous.marker.head}; its threads still stand`,
+    );
   }
 
   const hiddenPaths = [...github.map]
@@ -224,6 +242,8 @@ export async function main() {
       truncated: 0,
       headSha,
       baseSha,
+      patchId: patch,
+      model: inputs.model,
       noAddedLines: true,
     });
     const result = await postReview({
@@ -249,7 +269,27 @@ export async function main() {
     customPrompt = defaultPrompt();
   }
 
-  const sandbox = createSandbox({ workspace, model: inputs.model });
+  const bwrap = findExecutable("bwrap");
+  if (!bwrap) {
+    throw new Error(
+      "bubblewrap (bwrap) is required: the reviewer only runs sandboxed",
+    );
+  }
+  const bin =
+    process.env.OPENCODE_BIN ??
+    path.join(
+      process.env.RUNNER_TEMP ?? os.tmpdir(),
+      "opencode-cli",
+      "bin",
+      "opencode",
+    );
+  const cliRoot = path.dirname(path.dirname(bin));
+
+  const sandbox = createSandbox({
+    workspace,
+    model: inputs.model,
+    codeMode: inputs.codeMode,
+  });
   const prompt = buildPrompt({
     baseSha,
     headSha,
@@ -258,36 +298,43 @@ export async function main() {
     customPrompt,
     maxFindings: inputs.maxFindings,
     severityThreshold: inputs.severityThreshold,
-    workspace: sandbox.workspace,
+    workspace: INSIDE.workspace,
+    codeMode: inputs.codeMode,
   });
 
   let modelText;
   let usage = emptyUsage();
   const startedAt = Date.now();
+  // A cancelled job signals this process: stop the sandbox and remove its
+  // files before exiting.
+  const cancelled = new AbortController();
+  const cancel = () => cancelled.abort();
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  for (const signal of signals) process.on(signal, cancel);
   try {
-    const bin =
-      process.env.OPENCODE_BIN ??
-      path.join(
-        process.env.RUNNER_TEMP ?? os.tmpdir(),
-        "opencode-cli",
-        "bin",
-        "opencode",
-      );
     ({ text: modelText, usage } = await runOpencode({
-      bin,
+      bin: path.posix.join(INSIDE.opencode, path.relative(cliRoot, bin)),
+      wrapper: [
+        bwrap,
+        ...bwrapArgs({
+          workspace: sandbox.workspace,
+          home: sandbox.home,
+          opencode: cliRoot,
+        }),
+        "--",
+      ],
       model: inputs.model,
       prompt,
       configContent: sandbox.configContent,
       apiKey: inputs.apiKey,
-      runDir: sandbox.run,
-      home: sandbox.home,
-      config: sandbox.config,
-      data: sandbox.data,
-      cache: sandbox.cache,
-      configDir: sandbox.configDir,
+      runDir: sandbox.root,
+      home: INSIDE.home,
+      codeMode: inputs.codeMode,
       timeoutSeconds: inputs.timeoutSeconds,
+      signal: cancelled.signal,
     }));
   } finally {
+    for (const signal of signals) process.off(signal, cancel);
     cleanupSandbox(sandbox.root);
   }
 
@@ -315,6 +362,8 @@ export async function main() {
     truncated: validation.truncated,
     headSha,
     baseSha,
+    patchId: patch,
+    model: inputs.model,
   });
 
   for (const secret of [inputs.apiKey, inputs.githubToken]) {

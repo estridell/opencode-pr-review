@@ -282,6 +282,24 @@ export async function collectDiff(options) {
 }
 
 /**
+ * A diff's `git patch-id`, which stays the same when a rebase moves the patch.
+ * @param {string} workspace
+ * @param {string} diff
+ * @returns {string | undefined}
+ */
+export function patchId(workspace, diff) {
+  const output = execFileSync(
+    "git",
+    ["-C", workspace, "patch-id", "--stable"],
+    {
+      input: diff,
+      encoding: "utf8",
+    },
+  );
+  return output.split(/\s+/)[0] || undefined;
+}
+
+/**
  * @param {{workspace: string, baseSha: string, headSha: string}} options
  */
 export function validateRepo(options) {

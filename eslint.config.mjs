@@ -8,6 +8,7 @@ export default [
       ecmaVersion: "latest",
       sourceType: "module",
       globals: {
+        AbortController: "readonly",
         AbortSignal: "readonly",
         Buffer: "readonly",
         URL: "readonly",
