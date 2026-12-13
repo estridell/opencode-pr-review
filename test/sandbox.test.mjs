@@ -90,10 +90,7 @@ describe("sandbox", () => {
   });
 
   test("builds a deny-all config with a dedicated agent", () => {
-    const workspacePath = "/tmp/opencode-pr-review-workspace";
-    const config = JSON.parse(
-      buildOpenCodeConfig({ workspace: workspacePath, model: "m/x" }),
-    );
+    const config = JSON.parse(buildOpenCodeConfig({ model: "m/x" }));
     assert.equal(config.update, "disable");
     assert.deepEqual(config.plugins, []);
     assert.deepEqual(config.instructions, []);
@@ -103,11 +100,18 @@ describe("sandbox", () => {
       resource: "*",
       effect: "deny",
     });
+    assert.equal(
+      config.permissions.some(
+        (rule) =>
+          rule.action === "external_directory" && rule.effect === "allow",
+      ),
+      false,
+    );
     assert.ok(
       config.permissions.some(
         (rule) =>
           rule.action === "read" &&
-          rule.resource === `${workspacePath}/*` &&
+          rule.resource === "*" &&
           rule.effect === "allow",
       ),
     );

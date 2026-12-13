@@ -115,25 +115,17 @@ export const INSIDE = {
 
 /**
  * Build the inline OpenCode config. Project config is disabled separately.
- * @param {{workspace: string, model: string, codeMode?: boolean}} options
+ * @param {{model: string, codeMode?: boolean}} options
  * @returns {string}
  */
 export function buildOpenCodeConfig(options) {
-  const workspace = path.resolve(options.workspace);
-  const workspaceEntries = [workspace, `${workspace}/*`];
   /** @type {Array<{action: string, resource: string, effect: string}>} */
   const permissions = [{ action: "*", resource: "*", effect: "deny" }];
 
-  for (const resource of workspaceEntries) {
-    permissions.push({
-      action: "external_directory",
-      resource,
-      effect: "allow",
-    });
-  }
-  for (const resource of workspaceEntries) {
-    permissions.push({ action: "read", resource, effect: "allow" });
-  }
+  // The workspace is the working directory, so OpenCode checks reads inside
+  // it against relative paths. Anything outside it also needs
+  // external_directory, which stays denied: /proc, /etc, and the home are out.
+  permissions.push({ action: "read", resource: "*", effect: "allow" });
   // Only the sanitized copy is mounted, so search cannot reach the runner.
   for (const action of ["glob", "grep", "websearch"]) {
     permissions.push({ action, resource: "*", effect: "allow" });
@@ -209,7 +201,6 @@ export function createSandbox(options) {
     destination: workspace,
   });
   const configContent = buildOpenCodeConfig({
-    workspace: INSIDE.workspace,
     model: options.model,
     codeMode: options.codeMode,
   });
