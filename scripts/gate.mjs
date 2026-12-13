@@ -95,7 +95,8 @@ export async function run(
   };
 
   if (outcome === "pending") return set("pending", "Reviewing");
-  if (outcome === "failure") return set("error", "The review failed; re-run it");
+  if (outcome === "failure")
+    return set("error", "The review failed; re-run it");
 
   if (!outcome) {
     // A comment only re-evaluates a finished review of this head, never one
